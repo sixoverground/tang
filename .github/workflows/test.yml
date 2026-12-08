@@ -1,0 +1,57 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      RAILS_ENV: test
+      # Read by libpq, so the dummy app's database.yml needs no change.
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      # Placeholders, not secrets. The dummy app's Devise initializer fetches
+      # SECRET_KEY_BASE, and the webhook endpoint answers 400 without a signing
+      # secret. Stripe itself is mocked by stripe-ruby-mock.
+      SECRET_KEY_BASE: ci-only-placeholder
+      STRIPE_SIGNING_SECRET: whsec_ci_only_placeholder
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Reads the Ruby version from .ruby-version.
+      - uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+
+      - name: Create and load the dummy app's database
+        run: bundle exec rake app:db:create app:db:schema:load
+
+      # RSpec only. The Cucumber features run through Poltergeist, which needs
+      # PhantomJS, a browser this suite's driver no longer has, so they are
+      # left out here rather than run against a missing browser.
+      - name: Run RSpec
+        run: bundle exec rake spec
