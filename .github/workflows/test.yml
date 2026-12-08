@@ -11,7 +11,12 @@ permissions:
 jobs:
   test:
     name: test
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: ubuntu-latest now points to ubuntu-26.04, and
+    # setup-ruby only builds the latest patch release of each series for newer
+    # runner images, so there is no Ruby 3.2.0 (.ruby-version) for 26.04. The
+    # setup-ruby README recommends pinning the runner, e.g. ubuntu-24.04, which
+    # has a ruby-builder build of 3.2.0.
+    runs-on: ubuntu-24.04
 
     services:
       postgres:
@@ -22,7 +27,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U postgres"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
