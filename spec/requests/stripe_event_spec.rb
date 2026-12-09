@@ -155,55 +155,104 @@ describe 'Stripe Events', type: :request do
     let(:cancel_at) { 1.month.from_now.change(usec: 0) }
     let(:canceled_at) { Time.zone.now.change(usec: 0) }
 
-    def deliver(event)
+    let(:current_dates) { { cancel_at: cancel_at.to_i, canceled_at: canceled_at.to_i } }
+    let(:no_dates) { { cancel_at: nil, canceled_at: nil } }
+
+    # Delivers the event. The subscription Stripe returns when the handler
+    # retrieves it carries the fields in current, standing in for its state
+    # in Stripe now, since the mock does not model cancel_at.
+    def deliver(event, current: {})
       bypass_event_signature(event.to_json)
-      requests = record_stripe_requests
+      stripe_id = event.data.object.id
+      requests = record_stripe_requests do |method, path, _params, data|
+        method == :get && path == "/v1/subscriptions/#{stripe_id}" ? data.merge(current) : data
+      end
       post '/stripe_event', params: { id: event.id }
       requests
     end
 
-    it 'stores cancel_at and canceled_at and makes no Stripe request' do
-      subscription = FactoryBot.create(:subscription)
+    def writes(requests)
+      requests.reject { |method, _path, _params| method == :get }
+    end
+
+    it 'stores the dates of the subscription as Stripe has it now and writes nothing to Stripe' do
+      subscription = create_stripe_backed_subscription(stripe_helper)
       event = StripeMock.mock_webhook_event(
         'customer.subscription.updated',
-        id: subscription.stripe_id, cancel_at_period_end: true,
-        cancel_at: cancel_at.to_i, canceled_at: canceled_at.to_i
+        id: subscription.stripe_id, cancel_at_period_end: true, **current_dates
       )
 
-      requests = deliver(event)
+      requests = deliver(event, current: current_dates)
       expect(response.code).to eq('200')
 
       subscription.reload
       expect(subscription.cancel_at).to eq(cancel_at)
       expect(subscription.canceled_at).to eq(canceled_at)
+      expect(subscription).to be_cancel_pending
       expect(subscription.status).to eq('active')
-      expect(requests).to eq([[:get, "/v1/events/#{event.id}", {}]])
+      expect(requests).to eq([
+                               [:get, "/v1/events/#{event.id}", {}],
+                               [:get, "/v1/subscriptions/#{subscription.stripe_id}", {}]
+                             ])
+      expect(writes(requests)).to be_empty
     end
 
-    it 'clears the dates when the event has none and makes no Stripe request' do
-      subscription = FactoryBot.create(:subscription, cancel_at: cancel_at, canceled_at: canceled_at)
+    it 'clears the dates when Stripe has none now and writes nothing to Stripe' do
+      subscription = create_stripe_backed_subscription(stripe_helper, cancel_at: cancel_at, canceled_at: canceled_at)
       event = StripeMock.mock_webhook_event(
         'customer.subscription.updated',
-        id: subscription.stripe_id, cancel_at_period_end: false, cancel_at: nil, canceled_at: nil
+        id: subscription.stripe_id, cancel_at_period_end: false, **no_dates
       )
 
-      requests = deliver(event)
+      requests = deliver(event, current: no_dates)
       expect(response.code).to eq('200')
 
       subscription.reload
       expect(subscription.cancel_at).to be_nil
       expect(subscription.canceled_at).to be_nil
-      expect(requests).to eq([[:get, "/v1/events/#{event.id}", {}]])
+      expect(writes(requests)).to be_empty
+    end
+
+    it 'does not restore a cancel from a late event after the cancel was undone' do
+      subscription = create_stripe_backed_subscription(stripe_helper)
+      stale_event = StripeMock.mock_webhook_event(
+        'customer.subscription.updated',
+        id: subscription.stripe_id, cancel_at_period_end: true, **current_dates
+      )
+
+      deliver(stale_event, current: no_dates)
+      expect(response.code).to eq('200')
+
+      subscription.reload
+      expect(subscription.cancel_at).to be_nil
+      expect(subscription.canceled_at).to be_nil
+      expect(subscription).not_to be_cancel_pending
+    end
+
+    it 'does not erase a scheduled cancel when a late event has none' do
+      subscription = create_stripe_backed_subscription(stripe_helper, cancel_at: cancel_at, canceled_at: canceled_at)
+      stale_event = StripeMock.mock_webhook_event(
+        'customer.subscription.updated',
+        id: subscription.stripe_id, cancel_at_period_end: false, **no_dates
+      )
+
+      deliver(stale_event, current: current_dates)
+      expect(response.code).to eq('200')
+
+      subscription.reload
+      expect(subscription.cancel_at).to eq(cancel_at)
+      expect(subscription.canceled_at).to eq(canceled_at)
+      expect(subscription).to be_cancel_pending
     end
 
     it 'changes nothing else on the row' do
-      subscription = FactoryBot.create(:subscription, status: 'past_due', quantity: 2)
+      subscription = create_stripe_backed_subscription(stripe_helper, status: 'past_due', quantity: 2)
       event = StripeMock.mock_webhook_event(
         'customer.subscription.updated',
         id: subscription.stripe_id, status: 'active', quantity: 5, cancel_at: cancel_at.to_i
       )
 
-      deliver(event)
+      deliver(event, current: { status: 'active', quantity: 5, cancel_at: cancel_at.to_i })
 
       subscription.reload
       expect(subscription.status).to eq('past_due')
@@ -211,15 +260,17 @@ describe 'Stripe Events', type: :request do
       expect(subscription.cancel_at).to eq(cancel_at)
     end
 
-    it 'answers 200 and changes nothing for a subscription the host does not have' do
+    it 'answers 200, changes nothing and calls Stripe for nothing else for a subscription the host does not have' do
       subscription = FactoryBot.create(:subscription)
       event = StripeMock.mock_webhook_event(
         'customer.subscription.updated', id: 'sub_unknown', cancel_at: cancel_at.to_i
       )
 
-      expect { deliver(event) }.not_to(change { Tang::Subscription.count })
+      requests = []
+      expect { requests = deliver(event) }.not_to(change { Tang::Subscription.count })
       expect(response.code).to eq('200')
       expect(subscription.reload.cancel_at).to be_nil
+      expect(requests).to eq([[:get, "/v1/events/#{event.id}", {}]])
     end
   end
 

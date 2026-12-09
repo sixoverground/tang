@@ -69,6 +69,10 @@ module Tang
       if customer.present? && plan.present?
         subscription = Subscription.build(stripe_subscription, customer, plan)
         subscription.update(coupon: nil, coupon_start: nil) if stripe_subscription.discount.nil?
+        # For a new record and an existing one alike, so a cancel scheduled
+        # in Stripe can be resumed. Saving the dates makes no Stripe request.
+        subscription.assign_stripe_cancellation(stripe_subscription)
+        subscription.save if subscription.changed?
         return subscription
       end
       nil
