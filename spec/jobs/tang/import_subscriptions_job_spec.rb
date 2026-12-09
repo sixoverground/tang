@@ -78,6 +78,29 @@ module Tang
           expect(requests).to eq([[:post, '/v1/subscriptions/sub_import', { cancel_at_period_end: false }]])
         end
       end
+
+      context 'with a pause in Stripe' do
+        let(:paused) { stripe_subscription(pause_collection: { behavior: 'void', resumes_at: cancel_at.to_i }) }
+
+        it 'stores it on a new subscription, so it reads as paused' do
+          subscription = import(paused)
+
+          expect(subscription.pause_behavior).to eq('void')
+          expect(subscription.pause_resumes_at).to eq(cancel_at)
+          expect(subscription).to be_paused
+        end
+
+        it 'stores and then clears it on an existing subscription, and makes no Stripe request' do
+          existing = FactoryBot.create(:subscription, stripe_id: 'sub_import', customer: customer, plan: plan)
+          requests = record_stripe_requests
+
+          expect(import(paused).id).to eq(existing.id)
+          expect(existing.reload).to be_paused
+          expect(import(stripe_subscription(pause_collection: nil))).not_to be_paused
+          expect(existing.reload.pause_resumes_at).to be_nil
+          expect(requests).to be_empty
+        end
+      end
     end
   end
 end

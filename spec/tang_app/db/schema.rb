@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema.define(version: 2026_12_09_120000) do
+ActiveRecord::Schema.define(version: 2026_12_09_130000) do
 
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
@@ -178,6 +178,8 @@ ActiveRecord::Schema.define(version: 2026_12_09_120000) do
     t.datetime "updated_at", null: false
     t.datetime "cancel_at"
     t.datetime "canceled_at"
+    t.string "pause_behavior"
+    t.datetime "pause_resumes_at"
     t.index ["coupon_id"], name: "index_tang_subscriptions_on_coupon_id"
     t.index ["customer_id", "created_at"], name: "index_tang_subscriptions_on_customer_and_created_at_and_status", where: "((status)::text <> 'canceled'::text)"
     t.index ["customer_id"], name: "index_tang_subscriptions_on_customer_id"

@@ -70,8 +70,9 @@ module Tang
         subscription = Subscription.build(stripe_subscription, customer, plan)
         subscription.update(coupon: nil, coupon_start: nil) if stripe_subscription.discount.nil?
         # For a new record and an existing one alike, so a cancel scheduled
-        # in Stripe can be resumed. Saving the dates makes no Stripe request.
-        subscription.assign_stripe_cancellation(stripe_subscription)
+        # in Stripe can be resumed and a pause reads as paused. Saving them
+        # makes no Stripe request.
+        subscription.assign_stripe_state(stripe_subscription)
         subscription.save if subscription.changed?
         return subscription
       end
@@ -115,6 +116,25 @@ module Tang
     def assign_stripe_cancellation(stripe_subscription)
       self.cancel_at = Subscription.time_from_stripe(stripe_subscription.cancel_at)
       self.canceled_at = Subscription.time_from_stripe(stripe_subscription.canceled_at)
+    end
+
+    def paused?
+      pause_behavior.present? && !canceled?
+    end
+
+    # Stores the cancellation dates and the pause of a Stripe subscription.
+    # Saving them makes no Stripe request.
+    def assign_stripe_state(stripe_subscription)
+      assign_stripe_cancellation(stripe_subscription)
+      assign_stripe_pause(stripe_subscription)
+    end
+
+    # Stores the pause_collection of a Stripe subscription, or clears it when
+    # there is none. Saving it makes no Stripe request.
+    def assign_stripe_pause(stripe_subscription)
+      pause = stripe_subscription[:pause_collection]
+      self.pause_behavior = pause.present? ? pause[:behavior] : nil
+      self.pause_resumes_at = pause.present? ? Subscription.time_from_stripe(pause[:resumes_at]) : nil
     end
 
     def quantity

@@ -157,6 +157,9 @@ describe 'Stripe Events', type: :request do
 
     let(:current_dates) { { cancel_at: cancel_at.to_i, canceled_at: canceled_at.to_i } }
     let(:no_dates) { { cancel_at: nil, canceled_at: nil } }
+    let(:resumes_at) { 2.months.from_now.change(usec: 0) }
+    let(:paused) { { pause_collection: { behavior: 'void', resumes_at: resumes_at.to_i }, **no_dates } }
+    let(:unpaused) { { pause_collection: nil, **no_dates } }
 
     # Delivers the event. The subscription Stripe returns when the handler
     # retrieves it carries the fields in current, standing in for its state
@@ -258,6 +261,47 @@ describe 'Stripe Events', type: :request do
       expect(subscription.status).to eq('past_due')
       expect(subscription.quantity).to eq(2)
       expect(subscription.cancel_at).to eq(cancel_at)
+    end
+
+    it 'stores the pause Stripe has now and writes nothing to Stripe' do
+      subscription = create_stripe_backed_subscription(stripe_helper)
+      event = StripeMock.mock_webhook_event('customer.subscription.updated', id: subscription.stripe_id, **paused)
+
+      requests = deliver(event, current: paused)
+      expect(response.code).to eq('200')
+
+      subscription.reload
+      expect(subscription.pause_behavior).to eq('void')
+      expect(subscription.pause_resumes_at).to eq(resumes_at)
+      expect(subscription).to be_paused
+      expect(subscription.status).to eq('active')
+      expect(writes(requests)).to be_empty
+    end
+
+    it 'clears the pause when Stripe has none now, and writes nothing to Stripe' do
+      subscription = create_stripe_backed_subscription(stripe_helper, pause_behavior: 'void',
+                                                                      pause_resumes_at: resumes_at)
+      event = StripeMock.mock_webhook_event('customer.subscription.updated', id: subscription.stripe_id, **unpaused)
+
+      requests = deliver(event, current: unpaused)
+      expect(response.code).to eq('200')
+
+      subscription.reload
+      expect(subscription.pause_behavior).to be_nil
+      expect(subscription.pause_resumes_at).to be_nil
+      expect(subscription).not_to be_paused
+      expect(writes(requests)).to be_empty
+    end
+
+    it 'does not restore a pause from a late event after the pause ended' do
+      subscription = create_stripe_backed_subscription(stripe_helper)
+      stale_event = StripeMock.mock_webhook_event('customer.subscription.updated',
+                                                  id: subscription.stripe_id, **paused)
+
+      deliver(stale_event, current: unpaused)
+      expect(response.code).to eq('200')
+
+      expect(subscription.reload).not_to be_paused
     end
 
     it 'answers 200, changes nothing and calls Stripe for nothing else for a subscription the host does not have' do

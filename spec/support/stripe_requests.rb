@@ -17,6 +17,15 @@ module StripeRequests
     requests
   end
 
+  # stripe-ruby-mock ignores pause_collection on an update; Stripe returns
+  # the pause it set, or none once it is cleared with ''. Pass it as the
+  # block of record_stripe_requests.
+  def stripe_keeps_pause_collection(method, _path, params, data)
+    return data unless method == :post && params.key?(:pause_collection)
+
+    data.merge(pause_collection: params[:pause_collection].presence)
+  end
+
   # A subscription that exists in stripe-ruby-mock, and its local record.
   # Creating the plan creates it in the mock too.
   def create_stripe_backed_subscription(stripe_helper, **attributes)
