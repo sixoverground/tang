@@ -22,6 +22,12 @@ module Tang
         transitions from: [:trialing, :active, :past_due], to: :canceled
       end
 
+      # Records a cancellation that already happened in Stripe, so it makes
+      # no Stripe request.
+      event :mark_canceled do
+        transitions from: [:trialing, :active, :past_due, :unpaid], to: :canceled
+      end
+
       event :close do
         transitions from: :past_due, to: :unpaid
       end
@@ -41,7 +47,7 @@ module Tang
     #                         format: { with: /\A\d+(?:\.\d{0,4})?\z/ }
 
     # before_save :nil_if_blank
-    before_update :update_stripe_subscription
+    before_update :update_stripe_subscription, if: :stripe_sync_needed?
     # before_destroy :destroy_stripe_subscription
     before_save :check_for_upgrade
     after_save :handle_upgrade
@@ -49,6 +55,13 @@ module Tang
     attr_writer :end_trial_now, :upgraded
 
     STATUSES = %w[trialing active past_due canceled unpaid].freeze
+
+    # The attributes whose change is written back to the Stripe subscription.
+    STRIPE_SYNCED_ATTRIBUTES = %w[plan_id quantity trial_end coupon_id].freeze
+
+    def self.time_from_stripe(timestamp)
+      timestamp.present? ? Time.zone.at(timestamp) : nil
+    end
 
     def self.from_stripe(stripe_subscription)
       customer = Tang.customer_class.find_by(stripe_id: stripe_subscription.customer)
@@ -87,6 +100,17 @@ module Tang
 
     def period_end
       plan.period_days_from(period_start)
+    end
+
+    def cancel_pending?
+      cancel_at.present? && !canceled?
+    end
+
+    # Stores the cancellation dates of a Stripe subscription. Saving them
+    # makes no Stripe request.
+    def assign_stripe_cancellation(stripe_subscription)
+      self.cancel_at = Subscription.time_from_stripe(stripe_subscription.cancel_at)
+      self.canceled_at = Subscription.time_from_stripe(stripe_subscription.canceled_at)
     end
 
     def quantity
@@ -139,6 +163,10 @@ module Tang
       else
         SubscriptionMailer.upgraded(self).deliver_now
       end
+    end
+
+    def stripe_sync_needed?
+      end_trial_now || STRIPE_SYNCED_ATTRIBUTES.any? { |attribute| will_save_change_to_attribute?(attribute) }
     end
 
     def update_stripe_subscription

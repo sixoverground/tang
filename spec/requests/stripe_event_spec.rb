@@ -151,6 +151,78 @@ describe 'Stripe Events', type: :request do
     end
   end
 
+  describe 'customer.subscription.updated' do
+    let(:cancel_at) { 1.month.from_now.change(usec: 0) }
+    let(:canceled_at) { Time.zone.now.change(usec: 0) }
+
+    def deliver(event)
+      bypass_event_signature(event.to_json)
+      requests = record_stripe_requests
+      post '/stripe_event', params: { id: event.id }
+      requests
+    end
+
+    it 'stores cancel_at and canceled_at and makes no Stripe request' do
+      subscription = FactoryBot.create(:subscription)
+      event = StripeMock.mock_webhook_event(
+        'customer.subscription.updated',
+        id: subscription.stripe_id, cancel_at_period_end: true,
+        cancel_at: cancel_at.to_i, canceled_at: canceled_at.to_i
+      )
+
+      requests = deliver(event)
+      expect(response.code).to eq('200')
+
+      subscription.reload
+      expect(subscription.cancel_at).to eq(cancel_at)
+      expect(subscription.canceled_at).to eq(canceled_at)
+      expect(subscription.status).to eq('active')
+      expect(requests).to eq([[:get, "/v1/events/#{event.id}", {}]])
+    end
+
+    it 'clears the dates when the event has none and makes no Stripe request' do
+      subscription = FactoryBot.create(:subscription, cancel_at: cancel_at, canceled_at: canceled_at)
+      event = StripeMock.mock_webhook_event(
+        'customer.subscription.updated',
+        id: subscription.stripe_id, cancel_at_period_end: false, cancel_at: nil, canceled_at: nil
+      )
+
+      requests = deliver(event)
+      expect(response.code).to eq('200')
+
+      subscription.reload
+      expect(subscription.cancel_at).to be_nil
+      expect(subscription.canceled_at).to be_nil
+      expect(requests).to eq([[:get, "/v1/events/#{event.id}", {}]])
+    end
+
+    it 'changes nothing else on the row' do
+      subscription = FactoryBot.create(:subscription, status: 'past_due', quantity: 2)
+      event = StripeMock.mock_webhook_event(
+        'customer.subscription.updated',
+        id: subscription.stripe_id, status: 'active', quantity: 5, cancel_at: cancel_at.to_i
+      )
+
+      deliver(event)
+
+      subscription.reload
+      expect(subscription.status).to eq('past_due')
+      expect(subscription.quantity).to eq(2)
+      expect(subscription.cancel_at).to eq(cancel_at)
+    end
+
+    it 'answers 200 and changes nothing for a subscription the host does not have' do
+      subscription = FactoryBot.create(:subscription)
+      event = StripeMock.mock_webhook_event(
+        'customer.subscription.updated', id: 'sub_unknown', cancel_at: cancel_at.to_i
+      )
+
+      expect { deliver(event) }.not_to(change { Tang::Subscription.count })
+      expect(response.code).to eq('200')
+      expect(subscription.reload.cancel_at).to be_nil
+    end
+  end
+
   describe 'customer.subscription.deleted' do
     it 'mocks a stripe webhook' do
       subscription = FactoryBot.create(:subscription)
@@ -163,6 +235,46 @@ describe 'Stripe Events', type: :request do
       expect(response.code).to eq('200')
 
       expect(subscription_object.id).to_not be_nil
+    end
+
+    it 'closes the local record without calling Stripe' do
+      subscription = FactoryBot.create(:subscription, status: 'past_due')
+      canceled_at = Time.zone.now.change(usec: 0)
+      event = StripeMock.mock_webhook_event(
+        'customer.subscription.deleted', id: subscription.stripe_id, canceled_at: canceled_at.to_i
+      )
+      bypass_event_signature(event.to_json)
+      requests = record_stripe_requests
+
+      post '/stripe_event', params: { id: event.id }
+      expect(response.code).to eq('200')
+
+      subscription.reload
+      expect(subscription).to be_canceled
+      expect(subscription.canceled_at).to eq(canceled_at)
+      expect(requests).to eq([[:get, "/v1/events/#{event.id}", {}]])
+    end
+
+    it 'closes an unpaid record' do
+      subscription = FactoryBot.create(:subscription, status: 'unpaid')
+      event = StripeMock.mock_webhook_event('customer.subscription.deleted', id: subscription.stripe_id)
+      bypass_event_signature(event.to_json)
+
+      post '/stripe_event', params: { id: event.id }
+      expect(response.code).to eq('200')
+      expect(subscription.reload).to be_canceled
+    end
+
+    it 'answers 200 and changes nothing for a subscription the host does not have' do
+      subscription = FactoryBot.create(:subscription)
+      event = StripeMock.mock_webhook_event('customer.subscription.deleted', id: 'sub_unknown')
+      bypass_event_signature(event.to_json)
+      requests = record_stripe_requests
+
+      post '/stripe_event', params: { id: event.id }
+      expect(response.code).to eq('200')
+      expect(subscription.reload).to be_active
+      expect(requests).to eq([[:get, "/v1/events/#{event.id}", {}]])
     end
   end
 end
