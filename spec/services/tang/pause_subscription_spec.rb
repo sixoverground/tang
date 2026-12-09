@@ -27,12 +27,24 @@ module Tang
       expect(subscription.errors).to be_empty
     end
 
-    it 'voids by default and leaves resumes_at out of an open-ended pause' do
+    it 'voids by default and sends resumes_at empty for an open-ended pause' do
       requests = pause(resumes_at: nil)
 
-      expect(requests.last.last).to eq(pause_collection: { behavior: 'void' })
+      expect(requests.last.last).to eq(pause_collection: { behavior: 'void', resumes_at: '' })
       subscription.reload
       expect(subscription.pause_behavior).to eq('void')
+      expect(subscription.pause_resumes_at).to be_nil
+      expect(subscription).to be_paused
+    end
+
+    it 'clears the resume date when a dated pause becomes open-ended' do
+      pause(resumes_at: resumes_at)
+      expect(subscription.reload.pause_resumes_at).to eq(resumes_at)
+
+      requests = pause(resumes_at: nil)
+
+      expect(requests.last.last[:pause_collection]).to eq(behavior: 'void', resumes_at: '')
+      subscription.reload
       expect(subscription.pause_resumes_at).to be_nil
       expect(subscription).to be_paused
     end
