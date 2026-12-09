@@ -60,8 +60,20 @@ module Tang
       end
     end
 
+    it 'is paused while pause_behavior is set on a subscription that has not been canceled' do
+      expect(FactoryBot.build(:subscription, pause_behavior: 'void')).to be_paused
+      expect(FactoryBot.build(:subscription, pause_resumes_at: 1.month.from_now)).not_to be_paused
+      expect(FactoryBot.build(:subscription, pause_behavior: 'void', status: 'canceled')).not_to be_paused
+    end
+
     describe 'the Stripe sync on update' do
       let!(:subscription) { create_stripe_backed_subscription(stripe_helper) }
+
+      it 'makes no Stripe request when only the pause columns change' do
+        requests = record_stripe_requests
+        subscription.update!(pause_behavior: 'void', pause_resumes_at: 1.month.from_now)
+        expect(requests).to be_empty
+      end
 
       it 'makes no Stripe request when only the status changes' do
         requests = record_stripe_requests

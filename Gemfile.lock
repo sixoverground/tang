@@ -1,7 +1,7 @@
 PATH
   remote: .
   specs:
-    tang (0.3.0)
+    tang (0.4.0)
       aasm (>= 4.11, < 6.0)
       paper_trail (>= 12, < 17)
       rails (>= 6, < 8)
@@ -640,7 +640,7 @@ CHECKSUMS
   stripe-ruby-mock (3.1.0) sha256=8ed5f22fc407691b127ce7e6c1897dfc017e12de51208ee7b07dd705459c1d2e
   stripe_event (2.14.0) sha256=aa9e5103030745bbef2177938395fefbf2c3f961622c3dfa9a6c3fa4548da075
   sys-uname (1.5.1) sha256=784d7e6491b0393c25cbbe5ac38324ac7be9fda083a6094832648af669386d7b
-  tang (0.3.0)
+  tang (0.4.0)
   thor (1.5.0) sha256=e3a9e55fe857e44859ce104a84675ab6e8cd59c650a49106a05f55f136425e73
   tilt (2.7.0) sha256=0d5b9ba69f6a36490c64b0eee9f6e9aad517e20dcc848800a06eb116f08c6ab3
   timeout (0.6.1) sha256=78f57368a7e7bbadec56971f78a3f5ecbcfb59b7fcbb0a3ed6ddc08a5094accb

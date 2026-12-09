@@ -33,7 +33,31 @@ A Stripe error in either service is added to `subscription.errors`; nothing is r
 
 Enable `customer.subscription.updated` on the host's Stripe webhook endpoint, beside `customer.subscription.deleted`. The updated handler stores `cancel_at` and `canceled_at`, so a cancel scheduled or undone in the Stripe Dashboard reaches the host; it changes nothing else on the row. Stripe does not deliver events in order, so the handler reads the dates from the subscription as Stripe has it now, with one `GET`, rather than from the event, and writes nothing back to Stripe. The deleted handler marks the row `canceled` without calling Stripe, since the subscription is already gone there. An event for a subscription the host does not have is answered 200 and ignored.
 
-Since 0.3.0 the `before_update` sync writes a subscription back to Stripe only when its plan, quantity or trial end changed, its coupon changed, or `end_trial_now` is set. Saving a status or either cancellation date makes no Stripe request. A host that relied on any other save updating Stripe calls `Tang::UpdateSubscription.call(subscription)` itself.
+## Pausing a subscription
+
+`Tang::PauseSubscription` pauses collection with Stripe's `pause_collection`; `Tang::UnpauseSubscription` clears it.
+
+```ruby
+# Pause until a date. behavior is Stripe's: 'void' (the default),
+# 'keep_as_draft' or 'mark_uncollectible'. resumes_at: nil pauses until unpaused.
+Tang::PauseSubscription.call(subscription, resumes_at: 2.months.from_now)
+
+# Clear the pause. Billing carries on from the current cycle.
+Tang::UnpauseSubscription.call(subscription)
+
+# Clear the pause and restart the billing cycle now with no proration, so the
+# customer is charged at once.
+Tang::UnpauseSubscription.call(subscription, bill_now: true)
+
+# Either service merges metadata into the same Stripe request.
+Tang::PauseSubscription.call(subscription, resumes_at: nil, metadata: { pause_reason: 'seasonal' })
+```
+
+A Stripe error is added to `subscription.errors`; nothing is raised. Pausing changes neither the status nor `cancel_at`, and unpausing a subscription that is not paused makes no Stripe request. `subscription.paused?` is true while `pause_behavior` is set on a subscription that has not been canceled. How long a pause may last, who may pause, and what a paused customer can use are the host's to decide.
+
+`tang_subscriptions` has two columns for this, `pause_behavior` and `pause_resumes_at`, copied from Stripe, including by `rake tang:import_stripe`. A host that installed an earlier version copies `db/migrate/20261209130000_add_pause_collection_to_subscriptions.rb` into its own `db/migrate` and runs it. The `customer.subscription.updated` handler stores and clears both columns from the subscription as Stripe has it now, so a pause that Stripe ends by itself at `resumes_at`, or one changed in the Dashboard, reaches the host.
+
+Since 0.3.0 the `before_update` sync writes a subscription back to Stripe only when its plan, quantity or trial end changed, its coupon changed, or `end_trial_now` is set. Saving a status, either cancellation date or either pause column makes no Stripe request. A host that relied on any other save updating Stripe calls `Tang::UpdateSubscription.call(subscription)` itself.
 
 ## Publishing
 

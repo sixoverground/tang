@@ -83,6 +83,8 @@ class CreateTang < ActiveRecord::Migration
       t.string :status
       t.timestamp :cancel_at
       t.timestamp :canceled_at
+      t.string :pause_behavior
+      t.timestamp :pause_resumes_at
 
       t.timestamps null: false
     end
