@@ -79,12 +79,26 @@ StripeEvent.configure do |events|
     end
   end
 
-  # events.subscribe('customer.subscription.updated') do |event|
-  # end
+  # Stores a pending cancel (or its removal) and nothing else. Stripe does
+  # not deliver events in order, so a late event can carry stale dates: the
+  # dates are read from the subscription as Stripe has it now, not from the
+  # event. Retrieving it is the only Stripe request; nothing is written back.
+  events.subscribe('customer.subscription.updated') do |event|
+    subscription = Tang::Subscription.find_by(stripe_id: event.data.object.id)
+    if subscription.present?
+      subscription.assign_stripe_cancellation(Stripe::Subscription.retrieve(subscription.stripe_id))
+      subscription.save
+    end
+  end
 
+  # The subscription is already gone in Stripe, so the local record is closed
+  # without calling Stripe.
   events.subscribe('customer.subscription.deleted') do |event|
     stripe_subscription = event.data.object
     subscription = Tang::Subscription.find_by(stripe_id: stripe_subscription.id)
-    subscription.cancel! if subscription.present? && !subscription.canceled?
+    if subscription.present?
+      subscription.assign_stripe_cancellation(stripe_subscription)
+      subscription.may_mark_canceled? ? subscription.mark_canceled! : subscription.save
+    end
   end
 end

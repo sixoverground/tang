@@ -45,5 +45,72 @@ module Tang
       subscription.end_trial_now = true
       expect(subscription.stripe_trial_end).to eq('now')
     end
+
+    describe '#cancel_pending?' do
+      it 'is true with a cancel_at on a subscription that has not ended' do
+        expect(FactoryBot.build(:subscription, cancel_at: 1.month.from_now)).to be_cancel_pending
+      end
+
+      it 'is false without a cancel_at' do
+        expect(FactoryBot.build(:subscription)).not_to be_cancel_pending
+      end
+
+      it 'is false once the subscription is canceled' do
+        expect(FactoryBot.build(:subscription, cancel_at: 1.day.ago, status: 'canceled')).not_to be_cancel_pending
+      end
+    end
+
+    describe 'the Stripe sync on update' do
+      let!(:subscription) { create_stripe_backed_subscription(stripe_helper) }
+
+      it 'makes no Stripe request when only the status changes' do
+        requests = record_stripe_requests
+        subscription.update!(status: 'past_due')
+        expect(requests).to be_empty
+      end
+
+      it 'makes no Stripe request when only cancel_at changes' do
+        requests = record_stripe_requests
+        subscription.update!(cancel_at: 1.month.from_now)
+        expect(requests).to be_empty
+      end
+
+      it 'makes no Stripe request when only canceled_at changes' do
+        requests = record_stripe_requests
+        subscription.update!(canceled_at: Time.zone.now)
+        expect(requests).to be_empty
+      end
+
+      it 'still updates Stripe when the plan changes' do
+        plan = FactoryBot.create(:premium_plan)
+        requests = record_stripe_requests
+        subscription.update!(plan: plan)
+        expect(requests.map(&:first)).to include(:post)
+        expect(Stripe::Subscription.retrieve(subscription.stripe_id).plan.id).to eq(plan.stripe_id)
+      end
+
+      it 'still updates Stripe when the quantity changes' do
+        requests = record_stripe_requests
+        subscription.update!(quantity: 3)
+        expect(requests.map(&:first)).to include(:post)
+      end
+
+      it 'still updates Stripe when the trial is ended now' do
+        requests = record_stripe_requests
+        subscription.end_trial_now = true
+        subscription.save!
+        expect(requests.map(&:first)).to include(:post)
+      end
+    end
+
+    describe '#mark_canceled!' do
+      it 'cancels the record without a Stripe request' do
+        subscription = create_stripe_backed_subscription(stripe_helper)
+        requests = record_stripe_requests
+        subscription.mark_canceled!
+        expect(subscription.reload).to be_canceled
+        expect(requests).to be_empty
+      end
+    end
   end
 end

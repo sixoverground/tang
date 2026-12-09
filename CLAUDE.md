@@ -69,7 +69,7 @@ All Stripe API interactions go through service objects using a `self.call` patte
 
 ### Webhook Processing (config/initializers/stripe_event.rb)
 
-Uses `stripe_event` gem. Handles: `invoice.created`, `invoice.payment_succeeded`, `invoice.payment_failed`, `customer.subscription.deleted`, `charge.dispute.created`. Deduplicates via `StripeWebhook` model.
+Uses `stripe_event` gem. Handles: `invoice.created`, `invoice.payment_succeeded`, `invoice.payment_failed`, `customer.subscription.updated` (stores `cancel_at` and `canceled_at` only, read from the subscription retrieved from Stripe since events can arrive out of order), `customer.subscription.deleted` (closes the row without calling Stripe), `charge.dispute.created`. Deduplicates via `StripeWebhook` model.
 
 ### Controllers
 

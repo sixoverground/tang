@@ -81,6 +81,8 @@ class CreateTang < ActiveRecord::Migration
       t.timestamp :coupon_start
 
       t.string :status
+      t.timestamp :cancel_at
+      t.timestamp :canceled_at
 
       t.timestamps null: false
     end
