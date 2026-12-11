@@ -1,0 +1,16 @@
+<% card_name = "#{@card.brand.presence || 'card'} ending in #{@card.last4}" %>
+<% expiry = @card_expires_on.strftime('%B %Y') %>
+<p>Hey there,</p>
+
+<% if @card_expired %>
+<p>The <%= card_name %> on your account expired at the end of <%= expiry %>.</p>
+<% else %>
+<p>The <%= card_name %> on your account expires at the end of <%= expiry %>.</p>
+<% end %>
+
+<p>Your next payment is due on <%= @next_charge_at.strftime('%B %d, %Y') %>. To keep your subscription running without a break, please update your payment method before then.</p>
+
+<p><%= link_to 'Update your payment method', tang.account_card_url %></p>
+
+<p>All the best,<br>
+<%= Tang.company_name %></p>

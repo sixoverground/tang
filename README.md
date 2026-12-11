@@ -59,6 +59,22 @@ A Stripe error is added to `subscription.errors`; nothing is raised. Pausing cha
 
 Since 0.3.0 the `before_update` sync writes a subscription back to Stripe only when its plan, quantity or trial end changed, its coupon changed, or `end_trial_now` is set. Saving a status, either cancellation date or either pause column makes no Stripe request. A host that relied on any other save updating Stripe calls `Tang::UpdateSubscription.call(subscription)` itself.
 
+## The card expiring email
+
+`Tang::StripeMailer.customer_card_expiring(subscription, next_charge_at)` tells a customer that the card on their account expires, or has expired, before their next charge. It names the card's brand and last four digits, the month and year it expires and the date of the next charge, and links to the account card page. It mails the customer's email address, and returns no mail when the subscription has no customer, the customer has no email address, or they have no card. Nothing in tang sends it yet.
+
+Two things turn it off. `Tang.customer_card_expiring_enabled` (default `true`) is the host's switch, set in `Tang.setup`. `customer_card_expiring_emails_enabled` (boolean, not null, default `true`) on the customer table is each customer's own. A host that installed an earlier version copies `db/migrate/20261211120000_add_customer_card_expiring_emails_enabled.rb` into its own `db/migrate` and runs it.
+
+A host replaces the text by adding its own `app/views/tang/stripe_mailer/customer_card_expiring.html.erb`, which renders instead of the engine's, with `@subscription`, `@customer`, `@card`, `@card_expires_on`, `@card_expired` and `@next_charge_at` to hand. The subject is read from I18n, so a host changes it in its own locale file:
+
+```yaml
+en:
+  tang:
+    stripe_mailer:
+      customer_card_expiring:
+        subject: Your card is about to expire
+```
+
 ## Publishing
 
 ```

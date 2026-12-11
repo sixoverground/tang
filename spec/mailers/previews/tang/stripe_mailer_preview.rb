@@ -20,5 +20,10 @@ module Tang
     def customer_payment_failed
       StripeMailer.customer_payment_failed(Charge.first)
     end
+
+    def customer_card_expiring
+      subscription = Subscription.joins(customer: :cards).first
+      StripeMailer.customer_card_expiring(subscription, 1.week.from_now)
+    end
   end
 end

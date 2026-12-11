@@ -34,5 +34,83 @@ module Tang
         expect(mail.subject).to eq 'Thank you!'
       end
     end
+
+    describe 'customer_card_expiring' do
+      let(:subscription) { FactoryBot.create(:subscription) }
+      let(:next_charge_at) { Time.zone.local(2031, 3, 14, 9, 0) }
+      let(:expires_on) { 2.months.from_now.to_date }
+      let!(:card) do
+        FactoryBot.create(:card, customer: subscription.customer, brand: 'Visa', last4: '4242',
+                                 exp_month: expires_on.month, exp_year: expires_on.year)
+      end
+
+      it 'mails the customer the card, its expiry, the next charge and the card page' do
+        mail = StripeMailer.customer_card_expiring(subscription, next_charge_at)
+        body = mail.body.encoded
+
+        expect(mail.to).to eq [subscription.customer.email]
+        expect(mail.subject).to eq 'Your card is expiring'
+        expect(body).to include 'Visa ending in 4242'
+        expect(body).to include expires_on.strftime('%B %Y')
+        expect(body).to include 'March 14, 2031'
+        expect(body).to include 'http://localhost:3000/account/card'
+      end
+
+      it 'speaks of an expiry still to come in the future tense' do
+        body = StripeMailer.customer_card_expiring(subscription, next_charge_at).body.encoded
+
+        expect(body).to include "expires at the end of #{expires_on.strftime('%B %Y')}"
+        expect(body).not_to include 'expired'
+      end
+
+      it 'speaks of an expiry already past in the past tense' do
+        expired_on = 2.months.ago.to_date
+        card.update!(exp_month: expired_on.month, exp_year: expired_on.year)
+
+        body = StripeMailer.customer_card_expiring(subscription, next_charge_at).body.encoded
+
+        expect(body).to include "expired at the end of #{expired_on.strftime('%B %Y')}"
+        expect(body).not_to include 'expires at'
+      end
+
+      it 'sends nothing to a customer with no email address' do
+        subscription.customer.update_column(:email, '')
+
+        mail = StripeMailer.customer_card_expiring(subscription, next_charge_at)
+
+        expect(mail.message).to be_a ActionMailer::Base::NullMail
+        expect { mail.deliver_now }.not_to(change { ActionMailer::Base.deliveries.count })
+      end
+
+      it 'sends nothing to a customer with no card' do
+        card.delete
+
+        mail = StripeMailer.customer_card_expiring(subscription, next_charge_at)
+
+        expect(mail.message).to be_a ActionMailer::Base::NullMail
+        expect { mail.deliver_now }.not_to(change { ActionMailer::Base.deliveries.count })
+      end
+
+      context 'when the host translates the subject' do
+        let(:key) { 'tang.stripe_mailer.customer_card_expiring.subject' }
+
+        def store_subject(text)
+          I18n.backend.store_translations(:en, tang: { stripe_mailer: { customer_card_expiring: { subject: text } } })
+        end
+
+        around do |example|
+          original = I18n.t(key)
+          store_subject('Check your card')
+          example.run
+        ensure
+          store_subject(original)
+        end
+
+        it 'reads the subject from I18n' do
+          mail = StripeMailer.customer_card_expiring(subscription, next_charge_at)
+          expect(mail.subject).to eq 'Check your card'
+        end
+      end
+    end
   end
 end
