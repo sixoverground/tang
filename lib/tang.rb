@@ -15,6 +15,7 @@ module Tang
   mattr_accessor :delayed_email
   mattr_accessor :admin_payment_succeeded_enabled
   mattr_accessor :admin_payment_failed_enabled
+  mattr_accessor :customer_card_expiring_enabled
 
   class << self
     Tang.default_currency = 'usd'
@@ -28,6 +29,7 @@ module Tang
     Tang.delayed_email = false
     Tang.admin_payment_succeeded_enabled = true
     Tang.admin_payment_failed_enabled = true
+    Tang.customer_card_expiring_enabled = true
   end
 
   def self.setup

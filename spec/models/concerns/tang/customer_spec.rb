@@ -31,5 +31,16 @@ module Tang
       stripe_id = plan.stripe_id
       expect(subscription.customer.subscribed_to?(stripe_id)).to be_falsey
     end
+
+    it 'has the card expiring email turned on unless the customer turns it off' do
+      column = Tang.customer_class.columns_hash['customer_card_expiring_emails_enabled']
+      expect(column.type).to eq :boolean
+      expect(column.null).to be false
+      expect(FactoryBot.create(:customer).customer_card_expiring_emails_enabled).to be true
+    end
+
+    it 'has the card expiring email switched on by default' do
+      expect(Tang.customer_card_expiring_enabled).to be true
+    end
   end
 end

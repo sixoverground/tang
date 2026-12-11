@@ -1,0 +1,5 @@
+en:
+  tang:
+    stripe_mailer:
+      customer_card_expiring:
+        subject: Your card is expiring
