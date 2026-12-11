@@ -16,6 +16,7 @@ module Tang
   mattr_accessor :admin_payment_succeeded_enabled
   mattr_accessor :admin_payment_failed_enabled
   mattr_accessor :customer_card_expiring_enabled
+  mattr_accessor :card_expiring_lead_time
 
   class << self
     Tang.default_currency = 'usd'
@@ -30,6 +31,7 @@ module Tang
     Tang.admin_payment_succeeded_enabled = true
     Tang.admin_payment_failed_enabled = true
     Tang.customer_card_expiring_enabled = true
+    Tang.card_expiring_lead_time = 14.days
   end
 
   def self.setup
