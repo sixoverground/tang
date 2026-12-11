@@ -89,6 +89,14 @@ Before it sends, the run records the card's month and year and the time on the c
 
 The record lives in three columns on `tang_cards`: `expiring_email_exp_month`, `expiring_email_exp_year` and `expiring_email_sent_at`. A host that installed an earlier version copies `db/migrate/20261211130000_add_expiring_email_to_cards.rb` into its own `db/migrate` and runs it.
 
+## Payment failed emails
+
+Stripe sends `invoice.payment_failed` once per failed attempt, so an invoice retried four times arrives four times. Since 0.6.0 each of the two payment failed emails, `customer_payment_failed` and `admin_payment_failed`, is sent at most once per invoice: on the first failed attempt that has a charge, whichever attempt that is and in whatever order the events arrive. Later attempts on the same invoice, including one made by hand, send nothing more. Each attempt is still recorded as before, with its charge, and the subscription still moves to `past_due`. Another invoice gets its own emails. In earlier versions both emails went out on every failed attempt.
+
+What turns each off is unchanged: `customer_payment_failed_emails_enabled` on the customer table for the customer's email, and `Tang.admin_payment_failed_enabled` for the admin's. An email that is off is not recorded, so if it is turned on while the invoice is still being retried, the next failed attempt sends it. An attempt with no charge sends and records nothing.
+
+The record lives in two columns on `tang_invoices`, `customer_payment_failed_email_sent_at` and `admin_payment_failed_email_sent_at`, each written with a conditional update that succeeds for one handler only, before the email is handed over. If sending raises, that column is cleared and the error is raised on, so a later attempt can send. A payment does not clear either column. A host that installed an earlier version copies `db/migrate/20261211140000_add_payment_failed_emails_to_invoices.rb` into its own `db/migrate` and runs it. Until it has, both emails go out on every failed attempt, as before, and nothing is raised.
+
 ## Publishing
 
 ```

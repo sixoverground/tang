@@ -57,23 +57,25 @@ StripeEvent.configure do |events|
 
   # Subscription lifecycle errors
 
+  # Stripe sends this event once per failed attempt. Every attempt still
+  # records its charge, but each email goes out once per invoice. An email
+  # that is turned off is checked first and not recorded, so it can still go
+  # out on a later attempt once it is turned on.
   events.subscribe('invoice.payment_failed') do |event|
     invoice = event.data.object
     charge = Tang::FailInvoice.call(invoice)
     if charge.present?
       if charge.customer.present? && charge.customer.customer_payment_failed_emails_enabled
-        if Tang.delayed_email
-          Tang::StripeMailer.customer_payment_failed(charge).deliver_later
-        else
-          Tang::StripeMailer.customer_payment_failed(charge).deliver_now
+        charge.invoice.deliver_once(:customer_payment_failed_email_sent_at) do
+          mail = Tang::StripeMailer.customer_payment_failed(charge)
+          Tang.delayed_email ? mail.deliver_later : mail.deliver_now
         end
       end
 
       if Tang.admin_payment_failed_enabled
-        if Tang.delayed_email
-          Tang::StripeMailer.admin_payment_failed(charge).deliver_later
-        else
-          Tang::StripeMailer.admin_payment_failed(charge).deliver_now
+        charge.invoice.deliver_once(:admin_payment_failed_email_sent_at) do
+          mail = Tang::StripeMailer.admin_payment_failed(charge)
+          Tang.delayed_email ? mail.deliver_later : mail.deliver_now
         end
       end
     end

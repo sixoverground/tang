@@ -142,6 +142,9 @@ class CreateTang < ActiveRecord::Migration
       t.integer :total
       t.integer :amount_due
 
+      t.datetime :customer_payment_failed_email_sent_at
+      t.datetime :admin_payment_failed_email_sent_at
+
       t.timestamps null: false
     end
   end
