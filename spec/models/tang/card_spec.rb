@@ -85,6 +85,27 @@ module Tang
         bank = Stripe::BankAccount.construct_from(id: 'ba_1', object: 'bank_account', last4: '6789')
         expect { card.sync_from_stripe(bank) }.not_to(change { card.reload.attributes })
       end
+
+      it 'changes nothing when the card is replaced while Stripe is read' do
+        blank = (Card::CARD_FIELDS + Card::SOURCE_FIELDS + %w[cvc_check]).to_h { |field| [field.to_sym, nil] }
+        replacement = Stripe::Card.construct_from(blank.merge(id: 'card_replacement', object: 'card', exp_month: 9,
+                                                              exp_year: 2033, last4: '0005', brand: 'Amex',
+                                                              name: 'Jane', address_zip: '10001'))
+        old_id = card.stripe_id
+        replaced = nil
+
+        # The block stands in for the Stripe read: the replacement is saved
+        # while it runs, and it returns the old card, renewed.
+        Card.sync_from_stripe(old_id) do
+          Card.find(card.id).update_from_stripe(replacement)
+          replaced = card.reload.attributes
+          Stripe::Card.construct_from(stripe_card.to_hash.merge(id: old_id))
+        end
+
+        expect(card.reload.slice(:stripe_id, :exp_month, :exp_year, :last4, :brand).values)
+          .to eq(['card_replacement', 9, 2033, '0005', 'Amex'])
+        expect(card.attributes).to eq(replaced)
+      end
     end
   end
 end

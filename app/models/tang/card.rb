@@ -46,7 +46,9 @@ module Tang
     # Brings the row up to date from a card object or a card payment method,
     # as Stripe returned it. A payment method carries no name or address, so
     # those are kept. Anything else, or a deleted object, changes nothing.
-    # The expiring email record is never touched.
+    # The expiring email record is never touched. A row that no longer holds
+    # the Stripe id it was loaded with, because the card was replaced while
+    # Stripe was read, is left as the replacement wrote it.
     def sync_from_stripe(stripe_object)
       return false if stripe_object[:deleted]
 
@@ -56,7 +58,7 @@ module Tang
       details = details.to_hash
       self.stripe_id = stripe_object[:id]
       fields.each { |field| self[field] = details[field.to_sym] if details.key?(field.to_sym) }
-      changed? ? save(validate: false) : false
+      changed? && write_unless_replaced
     end
 
     # Syncs the row with this Stripe id from what the block reads from
@@ -100,6 +102,16 @@ module Tang
       elsif stripe_object[:object] == 'payment_method' && stripe_object[:type] == 'card' && stripe_object[:card]
         [stripe_object[:card], CARD_FIELDS]
       end
+    end
+
+    # One conditional write, so a replacement saved after this row was loaded
+    # is never overwritten with the old card's details.
+    def write_unless_replaced
+      self.updated_at = Time.current if has_attribute?(:updated_at)
+      changes = changes_to_save.transform_values(&:last)
+      written = self.class.where(id: id, stripe_id: stripe_id_in_database).update_all(changes) == 1
+      written ? changes_applied : restore_attributes
+      written
     end
 
     def delete_stripe_card
