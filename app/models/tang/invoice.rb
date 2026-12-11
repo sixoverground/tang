@@ -35,6 +35,24 @@ module Tang
       self[:period_end] = val
     end
 
+    # Runs the block, which sends one email, only for the first caller to
+    # record it in column (a datetime column on this table), so the email goes
+    # out once per invoice however many failed attempts arrive, in any order.
+    # The record is a conditional update that succeeds for one caller only,
+    # and is cleared if the block raises, so a later caller can send. A host
+    # without the column runs the block every time, as before.
+    def deliver_once(column)
+      return yield unless self.class.column_names.include?(column.to_s)
+      return unless self.class.where(id: id, column => nil).update_all(column => Time.current) == 1
+
+      begin
+        yield
+      rescue StandardError
+        self.class.where(id: id).update_all(column => nil)
+        raise
+      end
+    end
+
     def status
       if charge.present?
         'paid'

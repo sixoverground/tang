@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema.define(version: 2026_12_11_130000) do
+ActiveRecord::Schema.define(version: 2026_12_11_140000) do
 
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
@@ -134,6 +134,8 @@ ActiveRecord::Schema.define(version: 2026_12_11_130000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.string "invoice_pdf"
+    t.datetime "customer_payment_failed_email_sent_at"
+    t.datetime "admin_payment_failed_email_sent_at"
     t.index ["coupon_id"], name: "index_tang_invoices_on_coupon_id"
     t.index ["customer_id"], name: "index_tang_invoices_on_customer_id"
     t.index ["stripe_id"], name: "index_tang_invoices_on_stripe_id", unique: true
