@@ -151,11 +151,10 @@ module Tang
 
     # Brings the saved card up to date, so a card Stripe renewed stops being
     # considered. Only for the card Stripe charges: another card's details
-    # would leave the row naming one card and describing another.
+    # would leave the row naming one card and describing another. A card
+    # replaced while Stripe was read is left as its replacement wrote it.
     def refresh(card, stripe_card)
-      card.assign_attributes(exp_month: stripe_card[:exp_month], exp_year: stripe_card[:exp_year],
-                             last4: stripe_card[:last4], brand: stripe_card[:brand])
-      card.save(validate: false) if card.changed?
+      card.sync_from_stripe(stripe_card.merge(object: 'card'))
     end
 
     # The record is the charged card's Stripe id and expiry, kept on the saved

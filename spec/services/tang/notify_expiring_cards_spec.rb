@@ -144,6 +144,23 @@ module Tang
       expect(requests).to be_empty
     end
 
+    it 'leaves a card replaced while Stripe is read as its replacement wrote it' do
+      # The replacement is saved during the Stripe read, after the run loaded
+      # the card, and Stripe returns the old card, renewed.
+      replaced = nil
+      stripe_answers(customer: { default_source: stripe_card(1, 2030, last4: '1881', brand: 'Discover') }) do
+        card.update_columns(stripe_id: 'card_replacement', exp_month: 9, exp_year: 2033, last4: '0005',
+                            brand: 'Amex')
+        replaced = card.reload.attributes
+      end
+
+      expect { run }.not_to expiring_mail
+      card.reload
+      expect([card.stripe_id, card.exp_month, card.exp_year, card.last4, card.brand])
+        .to eq(['card_replacement', 9, 2033, '0005', 'Amex'])
+      expect(card.attributes).to eq(replaced)
+    end
+
     describe 'a charged card that is not the saved card' do
       let(:identity) { %i[stripe_id exp_month exp_year last4 brand fingerprint] }
 
