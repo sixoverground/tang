@@ -39,13 +39,15 @@ module Tang
       save(validate: false)
     end
 
-    CARD_FIELDS = %w[exp_month exp_year last4 brand fingerprint funding country].freeze
+    CARD_FIELDS = %w[exp_month exp_year last4 brand fingerprint funding country cvc_check].freeze
     SOURCE_FIELDS = %w[name address_city address_country address_line1 address_line1_check address_line2
                        address_state address_zip address_zip_check].freeze
 
     # Brings the row up to date from a card object or a card payment method,
     # as Stripe returned it. A payment method carries no name or address, so
-    # those are kept. Anything else, or a deleted object, changes nothing.
+    # those are kept; its CVC check is read from `card.checks`. A row pointed
+    # at another card takes that card's CVC check, null when Stripe has none.
+    # Anything else, or a deleted object, changes nothing.
     # The expiring email record is never touched. A row that no longer holds
     # the Stripe id it was loaded with, because the card was replaced while
     # Stripe was read, is left as the replacement wrote it.
@@ -56,8 +58,7 @@ module Tang
       return false if details.nil?
 
       details = details.to_hash
-      self.stripe_id = stripe_object[:id]
-      fields.each { |field| self[field] = details[field.to_sym] if details.key?(field.to_sym) }
+      assign_details(stripe_object[:id], details, fields)
       changed? && write_unless_replaced
     end
 
@@ -100,8 +101,16 @@ module Tang
       if stripe_object[:object] == 'card'
         [stripe_object, CARD_FIELDS + SOURCE_FIELDS]
       elsif stripe_object[:object] == 'payment_method' && stripe_object[:type] == 'card' && stripe_object[:card]
-        [stripe_object[:card], CARD_FIELDS]
+        card = stripe_object[:card].to_hash
+        checks = card[:checks]
+        [checks.is_a?(Hash) ? card.merge(cvc_check: checks[:cvc_check]) : card, CARD_FIELDS]
       end
+    end
+
+    def assign_details(stripe_id, details, fields)
+      self.stripe_id = stripe_id
+      fields.each { |field| self[field] = details[field.to_sym] if details.key?(field.to_sym) }
+      self.cvc_check = details[:cvc_check] if stripe_id_changed?
     end
 
     # One conditional write, so a replacement saved after this row was loaded
