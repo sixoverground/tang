@@ -115,6 +115,17 @@ StripeEvent.configure do |events|
     end
   end
 
+  # Stripe sends this for every change to a customer. Only a change of default
+  # source is acted on, and only for a customer with a saved card: the default
+  # is read from Stripe as it is now, not from the event, and the saved card
+  # follows it on the same row. Nothing else makes a Stripe request.
+  events.subscribe('customer.updated') do |event|
+    previous = event.data[:previous_attributes]
+    if previous.respond_to?(:keys) && previous.keys.include?(:default_source)
+      Tang::FollowDefaultSource.call(Tang.customer_class.find_by(stripe_id: event.data.object.id))
+    end
+  end
+
   # The subscription is already gone in Stripe, so the local record is closed
   # without calling Stripe.
   events.subscribe('customer.subscription.deleted') do |event|
