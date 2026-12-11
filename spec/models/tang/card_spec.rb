@@ -78,6 +78,16 @@ module Tang
           .to eq(['pm_new', 6, 2031, '5555', 'mastercard', 'John', '90210'])
       end
 
+      it "takes a new card's CVC check, from a card payment method's checks, or null when it has none" do
+        card.update_columns(cvc_check: 'pass')
+        checked = { id: 'pm_new', object: 'payment_method', type: 'card', card: { checks: { cvc_check: 'fail' } } }
+
+        card.sync_from_stripe(Stripe::PaymentMethod.construct_from(checked))
+        expect(card.reload.cvc_check).to eq('fail')
+        card.sync_from_stripe(Stripe::PaymentMethod.construct_from(checked.merge(id: 'pm_other', card: { last4: '1' })))
+        expect(card.reload.cvc_check).to be_nil
+      end
+
       it 'writes nothing when nothing differs, or for something that is not a card' do
         card.sync_from_stripe(stripe_card)
 

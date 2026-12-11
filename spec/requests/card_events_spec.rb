@@ -267,6 +267,38 @@ describe 'Card events', type: :request do
       expect { Tang::NotifyExpiringCards.call(now: run_at) }.not_to(change { emails })
     end
 
+    ['fail', nil].each do |check|
+      it "gives the row the new default card's CVC check when it is #{check.inspect}" do
+        card.update_columns(cvc_check: 'pass')
+        added = stripe_card(exp_month: 3, exp_year: 2029)
+
+        follow(default_changed(added.id), now: { default_source: { cvc_check: check } })
+
+        expect(card.reload.slice(:stripe_id, :cvc_check).values).to eq([added.id, check])
+      end
+    end
+
+    it 'reads Stripe again when another event repoints the row while Stripe is read' do
+      named = stripe_card(exp_month: 5, exp_year: 2028, last4: '3333')
+      newer = stripe_card(exp_month: 6, exp_year: 2029, last4: '4444', brand: 'Visa')
+      event = default_changed(named.id)
+      allow(Stripe::Webhook).to receive(:construct_event).and_return(event)
+      # The first read of the customer stands in for an overlapping handler:
+      # the row is pointed at the named card while Stripe answers with newer.
+      requests = record_stripe_requests do |method, path, _params, data|
+        if method == :get && path == customer_read[1] && requests.one? { |r| r[1] == path }
+          Tang::Card.find(card.id).sync_from_stripe(named)
+        end
+        data
+      end
+
+      post '/stripe_event', params: { id: event.id }
+
+      expect(response.code).to eq('200')
+      expect(details(card)).to eq([newer.id, 6, 2029, '4444', 'Visa'])
+      expect(requests).to eq([event_read(event), customer_read, customer_read])
+    end
+
     it 'follows the default Stripe has now, not the one the event names' do
       named = stripe_card(exp_month: 5, exp_year: 2028, last4: '3333')
       newer = stripe_card(exp_month: 6, exp_year: 2029, last4: '4444', brand: 'Visa')
