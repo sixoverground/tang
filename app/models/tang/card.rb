@@ -39,6 +39,35 @@ module Tang
       save(validate: false)
     end
 
+    CARD_FIELDS = %w[exp_month exp_year last4 brand fingerprint funding country].freeze
+    SOURCE_FIELDS = %w[name address_city address_country address_line1 address_line1_check address_line2
+                       address_state address_zip address_zip_check].freeze
+
+    # Brings the row up to date from a card object or a card payment method,
+    # as Stripe returned it. A payment method carries no name or address, so
+    # those are kept. Anything else, or a deleted object, changes nothing.
+    # The expiring email record is never touched.
+    def sync_from_stripe(stripe_object)
+      return false if stripe_object[:deleted]
+
+      details, fields = sync_details(stripe_object)
+      return false if details.nil?
+
+      details = details.to_hash
+      self.stripe_id = stripe_object[:id]
+      fields.each { |field| self[field] = details[field.to_sym] if details.key?(field.to_sym) }
+      changed? ? save(validate: false) : false
+    end
+
+    # Syncs the row with this Stripe id from what the block reads from
+    # Stripe, when the row exists. A card Stripe no longer has changes nothing.
+    def self.sync_from_stripe(stripe_id)
+      card = find_by(stripe_id: stripe_id)
+      card&.sync_from_stripe(yield)
+    rescue Stripe::InvalidRequestError => e
+      raise unless e.http_status == 404
+    end
+
     def self.from_stripe(stripe_card, customer)
       card = Card.find_or_initialize_by(stripe_id: stripe_card.id) do |c|
         c.customer = customer
@@ -64,6 +93,14 @@ module Tang
     end
 
     private
+
+    def sync_details(stripe_object)
+      if stripe_object[:object] == 'card'
+        [stripe_object, CARD_FIELDS + SOURCE_FIELDS]
+      elsif stripe_object[:object] == 'payment_method' && stripe_object[:type] == 'card' && stripe_object[:card]
+        [stripe_object[:card], CARD_FIELDS]
+      end
+    end
 
     def delete_stripe_card
       DeleteCard.call(self)

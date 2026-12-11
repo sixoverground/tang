@@ -342,6 +342,106 @@ module Tang
       expect(fine_card.reload.exp_year).to eq(2030)
     end
 
+    describe 'the record names the card' do
+      def recorded_id(card)
+        card.reload.expiring_email_card_stripe_id
+      end
+
+      # The saved card is replaced by another with the same expiry, as saving
+      # a new card does, and Stripe now charges the new one.
+      def replace_card
+        card.update_columns(stripe_id: 'card_replacement', last4: '1881')
+        stripe_answers(customer: { default_source: stripe_card(1, 2027, id: 'card_replacement', last4: '1881') })
+      end
+
+      it "records the charged card's Stripe id with its month, year and time, once" do
+        stripe_answers
+
+        expect { run }.to expiring_mail.once
+        expect(recorded(card)).to eq([1, 2027, now])
+        expect(recorded_id(card)).to eq(card.stripe_id)
+        expect { run }.not_to expiring_mail
+      end
+
+      it 'sends one email when another run records the same card first' do
+        stripe_answers do
+          Card.where(id: card.id).update_all(expiring_email_exp_month: 1, expiring_email_exp_year: 2027,
+                                             expiring_email_card_stripe_id: card.stripe_id)
+        end
+
+        expect { run }.not_to expiring_mail
+      end
+
+      it 'emails once about a replacement card with the same expiry' do
+        stripe_answers
+        expect { run }.to expiring_mail.once
+        replace_card
+
+        expect { run }.to have_enqueued_mail(StripeMailer, :customer_card_expiring)
+          .with(subscription, Time.zone.at(next_charge_at.to_i),
+                checked(1, 2027, last4: '1881', stripe_id: 'card_replacement')).once
+        expect(recorded_id(card)).to eq('card_replacement')
+        expect { run }.not_to expiring_mail
+      end
+
+      it 'emails about the replacement when the card was replaced before the email was delivered' do
+        stripe_answers
+        clear_enqueued_jobs
+        expect { run }.to expiring_mail.once
+        replace_card
+        expect { perform_enqueued_jobs }.not_to(change { ActionMailer::Base.deliveries.count })
+
+        expect { run }.to expiring_mail.once
+        expect { run }.not_to expiring_mail
+      end
+
+      it 'still counts a record with no card id, for the saved card' do
+        card.update_columns(expiring_email_exp_month: 1, expiring_email_exp_year: 2027, expiring_email_sent_at: now)
+        requests = stripe_answers
+
+        expect { run }.not_to expiring_mail
+        expect(requests).to be_empty
+      end
+
+      it 'still counts a record with no card id, for a charged card that is not the saved card' do
+        card.update_columns(expiring_email_exp_month: 12, expiring_email_exp_year: 2026, expiring_email_sent_at: now)
+        stripe_answers(default_payment_method: stripe_payment_method(12, 2026))
+
+        expect { run }.not_to expiring_mail
+      end
+
+      it 'records a charged card that is not the saved card; a further run reads Stripe and sends nothing' do
+        stripe_answers(default_payment_method: stripe_payment_method(12, 2026))
+        expect { run }.to expiring_mail.once
+        expect(recorded_id(card)).to eq('pm_12_2026')
+
+        requests = stripe_answers(default_payment_method: stripe_payment_method(12, 2026))
+        expect { run }.not_to expiring_mail
+        expect(requests).not_to be_empty
+      end
+
+      context 'when the host has not added the column' do
+        around do |example|
+          ignored = Card.ignored_columns
+          Card.ignored_columns = ignored + %w[expiring_email_card_stripe_id]
+          Card.reset_column_information
+          example.run
+        ensure
+          Card.ignored_columns = ignored
+          Card.reset_column_information
+        end
+
+        it 'records the month and year, emails once, and reports the same customers in a dry run' do
+          stripe_answers
+
+          expect(run(dry_run: true).emailed_ids).to eq([customer.id])
+          expect { run }.to expiring_mail.once
+          expect(recorded(card)).to eq([1, 2027, now])
+          expect { run }.not_to expiring_mail
+        end
+      end
+    end
+
     it 'reports a Stripe error with the customer id and carries on' do
       broken = FactoryBot.create(:subscription)
       FactoryBot.create(:card, customer: broken.customer, exp_month: 1, exp_year: 2027)
