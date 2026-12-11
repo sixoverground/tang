@@ -102,7 +102,8 @@ module Tang
       stripe_card = charged_card(stripe_subscription)
       return @report.skipped += 1 if stripe_card.nil?
 
-      refresh(card, stripe_card) unless @dry_run
+      saved = stripe_card[:id].present? && stripe_card[:id] == card.stripe_id
+      refresh(card, stripe_card) if saved && !@dry_run
       return @report.skipped += 1 unless renewing?(stripe_subscription)
 
       month = stripe_card[:exp_month]
@@ -112,7 +113,7 @@ module Tang
       return @report.skipped += 1 if next_charge_at > @horizon || recorded?(card, month, year)
       return @report.skipped += 1 unless @dry_run || first_to_record?(card, month, year)
 
-      deliver(subscription, next_charge_at) unless @dry_run
+      deliver(subscription, next_charge_at, checked(stripe_card, saved)) unless @dry_run
       @report.emailed_ids << subscription.customer_id
     end
 
@@ -123,8 +124,8 @@ module Tang
         stripe_subscription[:pause_collection].nil?
     end
 
-    # The card Stripe will charge, in Stripe's order, or nil when that is not
-    # a card.
+    # The card Stripe will charge, in Stripe's order, with the id of what is
+    # charged, or nil when that is not a card.
     def charged_card(stripe_subscription)
       customer = expanded(stripe_subscription[:customer])
       invoice_settings = customer && customer[:invoice_settings]
@@ -133,9 +134,13 @@ module Tang
                expanded(invoice_settings && invoice_settings[:default_payment_method]) ||
                expanded(customer && customer[:default_source])
       return nil if method.nil?
-      return method if method[:object] == 'card'
 
-      method[:card] if method[:object] == 'payment_method' && method[:type] == 'card'
+      card = method if method[:object] == 'card'
+      card = method[:card] if method[:object] == 'payment_method' && method[:type] == 'card'
+      return nil if card.nil?
+
+      { id: method[:id], exp_month: card[:exp_month], exp_year: card[:exp_year],
+        last4: card[:last4], brand: card[:brand] }
     end
 
     def expanded(value)
@@ -144,14 +149,17 @@ module Tang
       value
     end
 
-    # Brings the local card up to date, so a card Stripe renewed stops being
-    # considered.
+    # Brings the saved card up to date, so a card Stripe renewed stops being
+    # considered. Only for the card Stripe charges: another card's details
+    # would leave the row naming one card and describing another.
     def refresh(card, stripe_card)
       card.assign_attributes(exp_month: stripe_card[:exp_month], exp_year: stripe_card[:exp_year],
                              last4: stripe_card[:last4], brand: stripe_card[:brand])
       card.save(validate: false) if card.changed?
     end
 
+    # The record is the charged card's expiry, kept on the saved card's row
+    # whichever card is charged, so the same expiry is never emailed twice.
     def recorded?(card, month, year)
       card.expiring_email_exp_month == month && card.expiring_email_exp_year == year
     end
@@ -165,8 +173,15 @@ module Tang
                       expiring_email_sent_at: @now) == 1
     end
 
-    def deliver(subscription, next_charge_at)
-      mail = StripeMailer.customer_card_expiring(subscription, next_charge_at)
+    # What the email shows, as checked here. When it is the saved card, the
+    # mailer sends nothing if that card has changed by the time it runs.
+    def checked(stripe_card, saved)
+      { 'stripe_id' => stripe_card[:id], 'brand' => stripe_card[:brand], 'last4' => stripe_card[:last4],
+        'exp_month' => stripe_card[:exp_month], 'exp_year' => stripe_card[:exp_year], 'saved' => saved }
+    end
+
+    def deliver(subscription, next_charge_at, checked)
+      mail = StripeMailer.customer_card_expiring(subscription, next_charge_at, checked)
       Tang.delayed_email ? mail.deliver_later : mail.deliver_now
     end
   end

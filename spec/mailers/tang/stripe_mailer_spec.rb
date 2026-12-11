@@ -91,6 +91,41 @@ module Tang
         expect { mail.deliver_now }.not_to(change { ActionMailer::Base.deliveries.count })
       end
 
+      context 'with the card the run checked' do
+        let(:other_on) { 5.months.from_now.to_date }
+
+        def checked(saved:, **values)
+          { 'stripe_id' => card.stripe_id, 'brand' => 'Visa', 'last4' => '4242', 'exp_month' => expires_on.month,
+            'exp_year' => expires_on.year, 'saved' => saved }.merge(values.stringify_keys)
+        end
+
+        it 'renders the checked card, not the saved one, when they differ' do
+          other = checked(saved: false, stripe_id: 'pm_other', brand: 'MasterCard', last4: '4444',
+                          exp_month: other_on.month, exp_year: other_on.year)
+
+          body = StripeMailer.customer_card_expiring(subscription, next_charge_at, other).body.encoded
+
+          expect(body).to include 'MasterCard ending in 4444'
+          expect(body).to include other_on.strftime('%B %Y')
+          expect(body).not_to include '4242'
+        end
+
+        it 'sends when the saved card is still the one checked' do
+          mail = StripeMailer.customer_card_expiring(subscription, next_charge_at, checked(saved: true))
+
+          expect(mail.to).to eq [subscription.customer.email]
+          expect(mail.body.encoded).to include 'Visa ending in 4242'
+        end
+
+        it 'sends nothing when the saved card checked has since been replaced' do
+          card.update!(stripe_id: 'card_replacement', last4: '1881', exp_year: other_on.year + 3)
+
+          mail = StripeMailer.customer_card_expiring(subscription, next_charge_at, checked(saved: true))
+
+          expect(mail.message).to be_a ActionMailer::Base::NullMail
+        end
+      end
+
       context 'when the host translates the subject' do
         let(:key) { 'tang.stripe_mailer.customer_card_expiring.subject' }
 

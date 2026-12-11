@@ -26,9 +26,14 @@ module Tang
       FactoryBot.create(:card, customer: customer, brand: 'Visa', last4: '4242', exp_month: 1, exp_year: 2027)
     end
 
-    def stripe_card(exp_month, exp_year, last4: '4242', brand: 'Visa')
-      { id: "card_#{exp_month}_#{exp_year}", object: 'card', exp_month: exp_month, exp_year: exp_year,
-        last4: last4, brand: brand }
+    # The saved card as Stripe has it, unless given another id.
+    def stripe_card(exp_month, exp_year, last4: '4242', brand: 'Visa', id: card.stripe_id)
+      { id: id, object: 'card', exp_month: exp_month, exp_year: exp_year, last4: last4, brand: brand }
+    end
+
+    def checked(exp_month, exp_year, saved: true, last4: '4242', brand: 'Visa', stripe_id: card.stripe_id)
+      { 'stripe_id' => stripe_id, 'brand' => brand, 'last4' => last4, 'exp_month' => exp_month,
+        'exp_year' => exp_year, 'saved' => saved }
     end
 
     def stripe_payment_method(exp_month, exp_year, type: 'card')
@@ -72,8 +77,17 @@ module Tang
       stripe_answers
 
       expect { run }.to have_enqueued_mail(StripeMailer, :customer_card_expiring)
-        .with(subscription, Time.zone.at(next_charge_at.to_i)).once
+        .with(subscription, Time.zone.at(next_charge_at.to_i), checked(1, 2027)).once
       expect(recorded(card)).to eq([1, 2027, now])
+    end
+
+    it 'sends nothing later when the saved card is replaced before the email is delivered' do
+      stripe_answers
+      clear_enqueued_jobs
+      expect { run }.to expiring_mail.once
+      card.update_columns(stripe_id: 'card_replacement', exp_month: 1, exp_year: 2030, last4: '1881')
+
+      expect { perform_enqueued_jobs }.not_to(change { ActionMailer::Base.deliveries.count })
     end
 
     it 'emails a trialing subscription whose trial ends inside the lead time' do
@@ -128,6 +142,34 @@ module Tang
       requests = stripe_answers
       run
       expect(requests).to be_empty
+    end
+
+    describe 'a charged card that is not the saved card' do
+      let(:identity) { %i[stripe_id exp_month exp_year last4 brand fingerprint] }
+
+      it 'decides from the charged card, records its expiry, and leaves the saved card as it was' do
+        stripe_answers(default_payment_method: stripe_payment_method(12, 2026))
+        before = card.reload.slice(*identity)
+
+        expect { run }.to have_enqueued_mail(StripeMailer, :customer_card_expiring)
+          .with(subscription, Time.zone.at(next_charge_at.to_i),
+                checked(12, 2026, saved: false, last4: '4444', brand: 'mastercard', stripe_id: 'pm_12_2026')).once
+        expect(card.reload.slice(*identity)).to eq(before)
+        expect(recorded(card)).to eq([12, 2026, now])
+
+        expect { run }.not_to expiring_mail
+      end
+
+      it 'sends nothing when it is fine, and leaves the saved card as it was' do
+        stripe_answers(default_source: stripe_card(1, 2030, id: 'card_other', last4: '1881', brand: 'Discover'))
+        before = card.reload.slice(*identity)
+
+        report = nil
+        expect { report = run }.not_to expiring_mail
+        expect(report.card_fine).to eq(1)
+        expect(card.reload.slice(*identity)).to eq(before)
+        expect(recorded(card)).to eq([nil, nil, nil])
+      end
     end
 
     context 'with a yearly plan' do
@@ -280,7 +322,7 @@ module Tang
       fine_card = FactoryBot.create(:card, customer: fine.customer, exp_month: 1, exp_year: 2027)
       paused = create_stripe_backed_subscription(stripe_helper)
       FactoryBot.create(:card, customer: paused.customer, exp_month: 1, exp_year: 2027)
-      answers = { fine.stripe_id => { customer: { default_source: stripe_card(1, 2030) } },
+      answers = { fine.stripe_id => { customer: { default_source: stripe_card(1, 2030, id: fine_card.stripe_id) } },
                   paused.stripe_id => { pause_collection: { behavior: 'void' } } }
       record_stripe_requests do |method, path, _params, data|
         next data unless method == :get && path.start_with?('/v1/subscriptions/')
