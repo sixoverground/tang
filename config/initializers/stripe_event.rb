@@ -94,6 +94,27 @@ StripeEvent.configure do |events|
     end
   end
 
+  # Saved cards
+
+  # Stripe changes a card without the host, for example when its card updater
+  # renews one. The event is read for the card's id and type only; the card is
+  # read from Stripe as it is now, one GET, so a late event cannot write old
+  # values, and only when a saved card has that id. Nothing is written to
+  # Stripe, no card row is created or destroyed, and no email is sent.
+  events.subscribe('customer.source.updated') do |event|
+    source = event.data.object
+    if source[:object] == 'card'
+      Tang::Card.sync_from_stripe(source[:id]) { Stripe::Customer.retrieve_source(source[:customer], source[:id]) }
+    end
+  end
+
+  events.subscribe('payment_method.automatically_updated') do |event|
+    payment_method = event.data.object
+    if payment_method[:type] == 'card'
+      Tang::Card.sync_from_stripe(payment_method[:id]) { Stripe::PaymentMethod.retrieve(payment_method[:id]) }
+    end
+  end
+
   # The subscription is already gone in Stripe, so the local record is closed
   # without calling Stripe.
   events.subscribe('customer.subscription.deleted') do |event|

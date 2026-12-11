@@ -95,7 +95,7 @@ module Tang
       return if card.nil? || card.exp_month.blank? || card.exp_year.blank?
 
       card if self.class.expired_by?(card.exp_month, card.exp_year, @horizon) &&
-              !recorded?(card, card.exp_month, card.exp_year)
+              !recorded?(card, card.stripe_id, card.exp_month, card.exp_year)
     end
 
     def decide(subscription, card, stripe_subscription)
@@ -110,8 +110,8 @@ module Tang
       year = stripe_card[:exp_year]
       next_charge_at = Time.zone.at(stripe_subscription[:current_period_end])
       return @report.card_fine += 1 unless self.class.expired_by?(month, year, next_charge_at)
-      return @report.skipped += 1 if next_charge_at > @horizon || recorded?(card, month, year)
-      return @report.skipped += 1 unless @dry_run || first_to_record?(card, month, year)
+      return @report.skipped += 1 if next_charge_at > @horizon || recorded?(card, stripe_card[:id], month, year)
+      return @report.skipped += 1 unless @dry_run || first_to_record?(card, stripe_card[:id], month, year)
 
       deliver(subscription, next_charge_at, checked(stripe_card, saved)) unless @dry_run
       @report.emailed_ids << subscription.customer_id
@@ -151,26 +151,39 @@ module Tang
 
     # Brings the saved card up to date, so a card Stripe renewed stops being
     # considered. Only for the card Stripe charges: another card's details
-    # would leave the row naming one card and describing another.
+    # would leave the row naming one card and describing another. A card
+    # replaced while Stripe was read is left as its replacement wrote it.
     def refresh(card, stripe_card)
-      card.assign_attributes(exp_month: stripe_card[:exp_month], exp_year: stripe_card[:exp_year],
-                             last4: stripe_card[:last4], brand: stripe_card[:brand])
-      card.save(validate: false) if card.changed?
+      card.sync_from_stripe(stripe_card.merge(object: 'card'))
     end
 
-    # The record is the charged card's expiry, kept on the saved card's row
-    # whichever card is charged, so the same expiry is never emailed twice.
-    def recorded?(card, month, year)
-      card.expiring_email_exp_month == month && card.expiring_email_exp_year == year
+    # The record is the charged card's Stripe id and expiry, kept on the saved
+    # card's row whichever card is charged, so the same card's expiry is never
+    # emailed twice and a replacement with the same expiry is judged on its
+    # own. A record with no id was written before the id was kept, or by a
+    # host without the column, and counts for any card with that expiry.
+    def recorded?(card, stripe_id, month, year)
+      card.expiring_email_exp_month == month && card.expiring_email_exp_year == year &&
+        (!keyed? || card.expiring_email_card_stripe_id.nil? || card.expiring_email_card_stripe_id == stripe_id)
     end
 
     # Succeeds for one run only, so two runs at once send one email.
-    def first_to_record?(card, month, year)
-      Card.where(id: card.id)
-          .where('expiring_email_exp_month IS NULL OR expiring_email_exp_year IS NULL OR ' \
-                 'expiring_email_exp_month <> ? OR expiring_email_exp_year <> ?', month, year)
-          .update_all(expiring_email_exp_month: month, expiring_email_exp_year: year,
-                      expiring_email_sent_at: @now) == 1
+    def first_to_record?(card, stripe_id, month, year)
+      condition = 'expiring_email_exp_month IS NULL OR expiring_email_exp_year IS NULL OR ' \
+                  'expiring_email_exp_month <> :month OR expiring_email_exp_year <> :year'
+      record = { expiring_email_exp_month: month, expiring_email_exp_year: year, expiring_email_sent_at: @now }
+      if keyed?
+        condition += ' OR (expiring_email_card_stripe_id IS NOT NULL AND expiring_email_card_stripe_id <> :id)'
+        record[:expiring_email_card_stripe_id] = stripe_id
+      end
+      Card.where(id: card.id).where(condition, month: month, year: year, id: stripe_id).update_all(record) == 1
+    end
+
+    # Whether the host has the column that names the card. Without it, the
+    # record is the expiry alone, as before.
+    def keyed?
+      @keyed = Card.column_names.include?('expiring_email_card_stripe_id') if @keyed.nil?
+      @keyed
     end
 
     # What the email shows, as checked here. When it is the saved card, the
