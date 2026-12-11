@@ -23,4 +23,12 @@ namespace :tang do
   task import_stripe: :environment do
     Tang::ImportStripeJob.perform_now
   end
+
+  desc 'Email each customer whose card will have expired by their next charge. DRY_RUN=1 sends and records nothing'
+  task notify_expiring_cards: :environment do
+    dry_run = ENV['DRY_RUN'].present? && !%w[0 false].include?(ENV['DRY_RUN'].downcase)
+    report = Tang::NotifyExpiringCards.call(dry_run: dry_run)
+    puts report
+    exit 1 if report.failed?
+  end
 end

@@ -1,0 +1,173 @@
+module Tang
+  # Emails each customer whose card will have expired by their next charge,
+  # when that charge is within Tang.card_expiring_lead_time, at most once per
+  # card expiry. Local records only narrow the list: Stripe is read for each
+  # customer before anything is sent, and decides. See "Expiring cards" in the
+  # README.
+  class NotifyExpiringCards
+    RENEWING = %w[active trialing].freeze
+
+    # Everything the rule needs, in one GET: the subscription, the customer,
+    # and each place Stripe looks for the payment method to charge.
+    EXPAND = %w[
+      default_payment_method
+      default_source
+      customer.invoice_settings.default_payment_method
+      customer.default_source
+    ].freeze
+
+    class UnexpandedObject < StandardError; end
+
+    # Counts and customer ids only: no email address, name or card detail.
+    Report = Struct.new(:dry_run, :considered, :card_fine, :skipped, :emailed_ids, :failures, keyword_init: true) do
+      def emailed
+        emailed_ids.size
+      end
+
+      def failed
+        failures.size
+      end
+
+      def failed?
+        failed.positive?
+      end
+
+      def to_s
+        verb = dry_run ? 'Would email' : 'Emailed'
+        [
+          ('Dry run: nothing was sent or recorded.' if dry_run),
+          "Considered: #{considered}",
+          "#{verb}: #{emailed}",
+          "Skipped, card fine: #{card_fine}",
+          "Skipped, other: #{skipped}",
+          "Failed: #{failed}",
+          "#{verb} customers: #{emailed_ids.join(', ')}",
+          "Failed customers: #{failures.map { |id, error| "#{id} (#{error})" }.join(', ')}"
+        ].compact.join("\n")
+      end
+    end
+
+    def self.call(now: Time.current, dry_run: false)
+      new(now, dry_run).call
+    end
+
+    # A card is good through the last day of its expiry month, UTC.
+    def self.expired_by?(exp_month, exp_year, time)
+      time.utc >= Time.utc(exp_year, exp_month).next_month
+    end
+
+    def initialize(now, dry_run)
+      @now = now
+      @horizon = now + Tang.card_expiring_lead_time
+      @dry_run = dry_run
+      @report = Report.new(dry_run: dry_run, considered: 0, card_fine: 0, skipped: 0, emailed_ids: [], failures: {})
+    end
+
+    def call
+      return @report unless Tang.customer_card_expiring_enabled
+
+      Subscription.where(status: RENEWING, cancel_at: nil, pause_behavior: nil)
+                  .includes(:customer).find_each { |subscription| check(subscription) }
+      @report
+    end
+
+    private
+
+    def check(subscription)
+      card = considered_card(subscription)
+      return if card.nil?
+
+      @report.considered += 1
+      stripe_subscription = Stripe::Subscription.retrieve(id: subscription.stripe_id, expand: EXPAND)
+      decide(subscription, card, stripe_subscription)
+    rescue StandardError => e
+      @report.failures[subscription.customer_id] = e.class.name
+    end
+
+    # The customer's card when local records say it may need an email, so no
+    # Stripe request is made for the rest.
+    def considered_card(subscription)
+      customer = subscription.customer
+      return unless customer&.customer_card_expiring_emails_enabled && customer.email.present?
+      return unless customer.subscriptions.order(:created_at, :id).last == subscription
+
+      card = customer.card
+      return if card.nil? || card.exp_month.blank? || card.exp_year.blank?
+
+      card if self.class.expired_by?(card.exp_month, card.exp_year, @horizon) &&
+              !recorded?(card, card.exp_month, card.exp_year)
+    end
+
+    def decide(subscription, card, stripe_subscription)
+      stripe_card = charged_card(stripe_subscription)
+      return @report.skipped += 1 if stripe_card.nil?
+
+      refresh(card, stripe_card) unless @dry_run
+      return @report.skipped += 1 unless renewing?(stripe_subscription)
+
+      month = stripe_card[:exp_month]
+      year = stripe_card[:exp_year]
+      next_charge_at = Time.zone.at(stripe_subscription[:current_period_end])
+      return @report.card_fine += 1 unless self.class.expired_by?(month, year, next_charge_at)
+      return @report.skipped += 1 if next_charge_at > @horizon || recorded?(card, month, year)
+      return @report.skipped += 1 unless @dry_run || first_to_record?(card, month, year)
+
+      deliver(subscription, next_charge_at) unless @dry_run
+      @report.emailed_ids << subscription.customer_id
+    end
+
+    def renewing?(stripe_subscription)
+      RENEWING.include?(stripe_subscription[:status]) &&
+        !stripe_subscription[:cancel_at_period_end] &&
+        stripe_subscription[:cancel_at].nil? &&
+        stripe_subscription[:pause_collection].nil?
+    end
+
+    # The card Stripe will charge, in Stripe's order, or nil when that is not
+    # a card.
+    def charged_card(stripe_subscription)
+      customer = expanded(stripe_subscription[:customer])
+      invoice_settings = customer && customer[:invoice_settings]
+      method = expanded(stripe_subscription[:default_payment_method]) ||
+               expanded(stripe_subscription[:default_source]) ||
+               expanded(invoice_settings && invoice_settings[:default_payment_method]) ||
+               expanded(customer && customer[:default_source])
+      return nil if method.nil?
+      return method if method[:object] == 'card'
+
+      method[:card] if method[:object] == 'payment_method' && method[:type] == 'card'
+    end
+
+    def expanded(value)
+      raise UnexpandedObject, 'Stripe returned an id for an expanded field' if value.is_a?(String)
+
+      value
+    end
+
+    # Brings the local card up to date, so a card Stripe renewed stops being
+    # considered.
+    def refresh(card, stripe_card)
+      card.assign_attributes(exp_month: stripe_card[:exp_month], exp_year: stripe_card[:exp_year],
+                             last4: stripe_card[:last4], brand: stripe_card[:brand])
+      card.save(validate: false) if card.changed?
+    end
+
+    def recorded?(card, month, year)
+      card.expiring_email_exp_month == month && card.expiring_email_exp_year == year
+    end
+
+    # Succeeds for one run only, so two runs at once send one email.
+    def first_to_record?(card, month, year)
+      Card.where(id: card.id)
+          .where('expiring_email_exp_month IS NULL OR expiring_email_exp_year IS NULL OR ' \
+                 'expiring_email_exp_month <> ? OR expiring_email_exp_year <> ?', month, year)
+          .update_all(expiring_email_exp_month: month, expiring_email_exp_year: year,
+                      expiring_email_sent_at: @now) == 1
+    end
+
+    def deliver(subscription, next_charge_at)
+      mail = StripeMailer.customer_card_expiring(subscription, next_charge_at)
+      Tang.delayed_email ? mail.deliver_later : mail.deliver_now
+    end
+  end
+end

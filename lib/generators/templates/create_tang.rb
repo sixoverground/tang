@@ -116,6 +116,11 @@ class CreateTang < ActiveRecord::Migration
       t.string :funding
       t.string :fingerprint
 
+      # The card expiry the expiring card email was last sent for, and when.
+      t.integer :expiring_email_exp_month
+      t.integer :expiring_email_exp_year
+      t.datetime :expiring_email_sent_at
+
       t.timestamps null: false
     end
   end

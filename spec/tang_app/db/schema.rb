@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema.define(version: 2026_12_11_120000) do
+ActiveRecord::Schema.define(version: 2026_12_11_130000) do
 
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
@@ -39,6 +39,9 @@ ActiveRecord::Schema.define(version: 2026_12_11_120000) do
     t.string "fingerprint"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.integer "expiring_email_exp_month"
+    t.integer "expiring_email_exp_year"
+    t.datetime "expiring_email_sent_at"
     t.index ["customer_id"], name: "index_tang_cards_on_customer_id"
     t.index ["stripe_id"], name: "index_tang_cards_on_stripe_id", unique: true
   end
