@@ -110,6 +110,8 @@ Stripe sends `invoice.payment_failed` once per failed attempt, so an invoice ret
 
 What turns each off is unchanged: `customer_payment_failed_emails_enabled` on the customer table for the customer's email, and `Tang.admin_payment_failed_enabled` for the admin's. An email that is off is not recorded, so if it is turned on while the invoice is still being retried, the next failed attempt sends it. An attempt with no charge sends and records nothing.
 
+Stripe can still attempt an invoice after its subscription has ended. Since 0.7.1 a failed attempt on a subscription that is `canceled` or `unpaid` is recorded with its charge, leaves the subscription's status as it is, and sends and records neither email. Earlier versions raised `AASM::InvalidTransition` there.
+
 The record lives in two columns on `tang_invoices`, `customer_payment_failed_email_sent_at` and `admin_payment_failed_email_sent_at`, each written with a conditional update that succeeds for one handler only, before the email is handed over. If sending raises, that column is cleared and the error is raised on, so a later attempt can send. A payment does not clear either column. A host that installed an earlier version copies `db/migrate/20261211140000_add_payment_failed_emails_to_invoices.rb` into its own `db/migrate` and runs it. Until it has, both emails go out on every failed attempt, as before, and nothing is raised.
 
 ## Publishing

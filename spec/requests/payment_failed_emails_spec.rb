@@ -232,4 +232,72 @@ describe 'Payment failed emails', type: :request do
     )
     expect(sent).to eq([0, 0])
   end
+
+  # Stripe can still attempt an invoice after its subscription has ended, and
+  # can deliver that attempt after the cancel.
+  %w[canceled unpaid].each do |status|
+    it "records an attempt on a #{status} subscription, keeps it #{status} and sends nothing" do
+      subscription.update_column(:status, status)
+      event = failed_event(invoice)
+      requests = record_stripe_requests
+
+      expect { deliver(event) }.not_to(change { ActionMailer::Base.deliveries.count })
+      expect(invoice.charges.count).to eq(1)
+      expect(subscription.reload.status).to eq(status)
+      expect(recorded(invoice)).to eq([nil, nil])
+      expect(requests).to eq([[:get, "/v1/events/#{event.id}", {}],
+                              [:get, "/v1/charges/#{event.data.object.charge}", {}]])
+    end
+  end
+
+  it 'sends nothing more for an attempt on an invoice whose subscription was canceled after it first failed' do
+    deliver(failed_event(invoice))
+    expect(sent).to eq([1, 1])
+    expect(subscription.reload).to be_past_due
+
+    subscription.mark_canceled!
+    deliver(failed_event(invoice, attempt_count: 2))
+
+    expect(sent).to eq([1, 1])
+    expect(invoice.charges.count).to eq(2)
+    expect(subscription.reload).to be_canceled
+  end
+
+  it 'sends nothing for a canceled subscription when the invoice row holds no subscription' do
+    subscription.update_column(:status, 'canceled')
+    event = failed_event(invoice)
+    invoice.update_column(:subscription_id, nil)
+
+    deliver(event)
+
+    expect(sent).to eq([0, 0])
+    expect(invoice.charges.count).to eq(1)
+  end
+
+  it 'sends each email once for a subscription that is already past due' do
+    subscription.update_column(:status, 'past_due')
+
+    deliver(failed_event(invoice))
+    deliver(failed_event(invoice, attempt_count: 2))
+
+    expect(sent).to eq([1, 1])
+    expect(subscription.reload).to be_past_due
+  end
+
+  it 'reads a subscription the host does not have from Stripe, as before' do
+    stripe_id = subscription.stripe_id
+    customer.update!(stripe_id: Stripe::Subscription.retrieve(stripe_id).customer)
+    event = failed_event(invoice)
+    invoice.update_column(:subscription_id, nil)
+    subscription.destroy!
+    # Fields Stripe sends on a subscription and stripe-ruby-mock leaves out.
+    unmocked = { application_fee_percent: nil, cancel_at: nil, canceled_at: nil }
+    record_stripe_requests { |_method, path, _params, data| path.include?(stripe_id) ? unmocked.merge(data) : data }
+
+    deliver(event)
+
+    expect(sent).to eq([1, 1])
+    expect(invoice.reload.subscription.stripe_id).to eq(stripe_id)
+    expect(invoice.subscription).to be_past_due
+  end
 end

@@ -60,11 +60,16 @@ StripeEvent.configure do |events|
   # Stripe sends this event once per failed attempt. Every attempt still
   # records its charge, but each email goes out once per invoice. An email
   # that is turned off is checked first and not recorded, so it can still go
-  # out on a later attempt once it is turned on.
+  # out on a later attempt once it is turned on. Stripe can still attempt an
+  # invoice after its subscription has ended: for a subscription that is
+  # canceled or unpaid the attempt is recorded and neither email is sent or
+  # recorded. The subscription is the one the event names, since the invoice
+  # row may hold none.
   events.subscribe('invoice.payment_failed') do |event|
     invoice = event.data.object
     charge = Tang::FailInvoice.call(invoice)
-    if charge.present?
+    ended = Tang::Subscription.where(stripe_id: invoice.subscription, status: %w[canceled unpaid]).exists?
+    if charge.present? && !ended
       if charge.customer.present? && charge.customer.customer_payment_failed_emails_enabled
         charge.invoice.deliver_once(:customer_payment_failed_email_sent_at) do
           mail = Tang::StripeMailer.customer_payment_failed(charge)
