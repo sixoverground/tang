@@ -19,7 +19,10 @@ module Tang
         invoice.update(subscription: subscription)
       end
 
-      subscription.fail! if subscription.present? && !subscription.past_due?
+      # fail leaves trialing and active only. A subscription that is already
+      # past_due, canceled or unpaid keeps its status, and the charge is still
+      # recorded and returned.
+      subscription.fail! if subscription&.may_fail?
 
       charge
     end
