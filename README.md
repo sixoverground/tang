@@ -33,6 +33,8 @@ A Stripe error in either service is added to `subscription.errors`; nothing is r
 
 Enable `customer.subscription.updated` on the host's Stripe webhook endpoint, beside `customer.subscription.deleted`. The updated handler stores `cancel_at` and `canceled_at`, so a cancel scheduled or undone in the Stripe Dashboard reaches the host; it changes nothing else on the row. Stripe does not deliver events in order, so the handler reads the dates from the subscription as Stripe has it now, with one `GET`, rather than from the event, and writes nothing back to Stripe. The deleted handler marks the row `canceled` without calling Stripe, since the subscription is already gone there. An event for a subscription the host does not have is answered 200 and ignored.
 
+`invoice.payment_succeeded` can reach the host before Stripe has answered the request that creates the subscription, and its handler then saves the row. Since 0.7.2 `Tang::CreateSubscription` uses that row and succeeds; before, it raised although the customer had paid.
+
 ## Pausing a subscription
 
 `Tang::PauseSubscription` pauses collection with Stripe's `pause_collection`; `Tang::UnpauseSubscription` clears it.
