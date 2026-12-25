@@ -30,7 +30,7 @@ module Tang
         # Save the subscription
         subscription.stripe_id = stripe_sub.id
         subscription.trial_end = DateTime.strptime(stripe_sub.trial_end.to_s, '%s') if stripe_sub.trial_end.present?
-        subscription.activate!
+        subscription = save_subscription(subscription)
 
         # Save the payment method
         stripe_card = Stripe::Customer.retrieve_source(
@@ -44,6 +44,27 @@ module Tang
         subscription.errors.add(:base, :invalid, message: e.message)
       end
       subscription
+    end
+
+    # Stripe can deliver invoice.payment_succeeded before it has answered the
+    # create request, and PayInvoice then saves this subscription first. That
+    # row is the subscription, so it is used instead of saving a second one.
+    def self.save_subscription(subscription)
+      saved = find_saved(subscription) || save_new(subscription) || find_saved(subscription) || subscription
+      saved.activate! if saved.persisted? && saved.may_activate?
+      saved
+    end
+
+    def self.find_saved(subscription)
+      Subscription.find_by(stripe_id: subscription.stripe_id)
+    end
+
+    # nil when the webhook saved the row since find_saved looked: the
+    # uniqueness validation or, between that and the insert, the index refuses.
+    def self.save_new(subscription)
+      Subscription.transaction(requires_new: true) { subscription.activate! } ? subscription : nil
+    rescue ActiveRecord::RecordNotUnique
+      nil
     end
 
     def self.create_stripe_customer(customer, token)
